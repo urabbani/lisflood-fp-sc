@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="{{ site.lang | default: "en-US" }}">
+  <head>
+    <meta charset="utf-8">
+    <meta http-equiv="X-UA-Compatible" content="IE=edge">
+{% seo %}
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#0d47a1">
+    <meta name="keywords" content="flood model calibration, LISFLOOD-FP, 2D hydraulic modelling, multi-objective optimization, NSE, KGE, IoU, satellite inundation, Sentinel-1, AutoResearch, Manning roughness">
+    <link rel="icon" type="image/svg+xml" href="{{ '/assets/img/favicon.svg' | relative_url }}">
+    <link rel="preconnect" href="https://fonts.gstatic.com">
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Open+Sans:400,700&display=swap">
+    <link rel="stylesheet" href="{{ '/assets/css/style.css?v=' | append: site.github.build_revision | relative_url }}">
+  </head>
+  <body>
+    <a id="skip-to-content" href="#content">Skip to the content.</a>
+
+    {% include header.html %}
+
+    <main id="content" class="main-content" role="main">
+      {{ content }}
+
+      <footer class="site-footer">
+        <span class="site-footer-owner"><a href="https://github.com/urabbani/self-calibrating-lisflood-fp">{{ site.title }}</a> is maintained by <a href="https://github.com/urabbani">Umair Rabbani</a>. Released under the <a href="https://github.com/urabbani/self-calibrating-lisflood-fp/blob/main/LICENSE">MIT License</a>.</span>
+        <span class="site-footer-credits">Contact: <a href="mailto:umairrs@gmail.com">umairrs@gmail.com</a></span>
+      </footer>
+    </main>
+  </body>
+</html>
