@@ -3,37 +3,115 @@
 
 @import "{{ site.theme }}";
 
+// ---------------------------------------------------------------------------
 // Color palette - water/hydrology inspired
 $primary-blue: #1a73e8;
 $deep-blue: #0d47a1;
 $teal: #00897b;
 $light-blue: #e3f2fd;
-$dark-bg: #1b2838;
 $card-bg: #ffffff;
 $text-primary: #212121;
 $text-secondary: #546e7a;
 $border-color: #e0e0e0;
 $accent-orange: #ff6d00;
 
-// Override Cayman theme header
+html {
+  scroll-behavior: smooth;
+}
+
+// ---------------------------------------------------------------------------
+// Hero header
 .page-header {
-  background: linear-gradient(135deg, $deep-blue 0%, #1565c0 40%, $teal 100%);
-  padding: 3rem 2rem;
+  background: linear-gradient(135deg, #071a3a 0%, $deep-blue 45%, $teal 100%);
+  padding: 3.25rem 2rem 2.75rem;
+  text-align: center;
 
   .project-name {
-    font-size: 2.4rem;
+    font-size: 2.5rem;
     font-weight: 700;
     margin-bottom: 0.5rem;
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
   }
 
   .project-tagline {
     font-size: 1.15rem;
+    font-weight: 400;
     opacity: 0.95;
-    max-width: 700px;
-    margin: 0 auto;
+    max-width: 760px;
+    margin: 0 auto 1.5rem;
+    line-height: 1.5;
   }
 }
 
+.hero-badges {
+  display: flex;
+  gap: 0.4rem;
+  justify-content: center;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-bottom: 1.5rem;
+
+  a {
+    display: inline-flex;
+  }
+
+  img {
+    height: 20px;
+  }
+}
+
+.hero-buttons {
+  display: flex;
+  gap: 0.75rem;
+  justify-content: center;
+  flex-wrap: wrap;
+
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.7rem 1.5rem;
+    border-radius: 6px;
+    font-weight: 600;
+    font-size: 0.95rem;
+    text-decoration: none;
+    transition: all 0.2s ease;
+    border: 2px solid transparent;
+
+    &.btn-solid {
+      background: #ffffff;
+      color: $deep-blue;
+
+      &:hover {
+        background: $light-blue;
+        transform: translateY(-1px);
+        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
+      }
+    }
+
+    &.btn-outline {
+      background: transparent;
+      color: #ffffff;
+      border-color: rgba(255, 255, 255, 0.7);
+
+      &:hover {
+        border-color: #ffffff;
+        background: rgba(255, 255, 255, 0.1);
+      }
+    }
+
+    &.btn-ghost {
+      background: rgba(255, 255, 255, 0.14);
+      color: #ffffff;
+
+      &:hover {
+        background: rgba(255, 255, 255, 0.24);
+      }
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Main content typography
 .main-content {
   h1, h2, h3, h4, h5, h6 {
     color: $deep-blue;
@@ -42,71 +120,144 @@ $accent-orange: #ff6d00;
   h2 {
     border-bottom: 2px solid $primary-blue;
     padding-bottom: 0.4rem;
-    margin-top: 2.5rem;
+    margin-top: 2.75rem;
     margin-bottom: 1rem;
   }
 
   h3 {
     color: $teal;
   }
+
+  > .stats-row:first-child {
+    margin-top: 1.75rem;
+  }
+
+  table {
+    width: 100%;
+    display: block;
+    overflow-x: auto;
+  }
+
+  th {
+    background: #f0f5fb;
+    color: $deep-blue;
+  }
+
+  tr:nth-child(2n) {
+    background: #fafbfc;
+  }
 }
 
-// Hero buttons
-.hero-buttons {
-  display: flex;
-  gap: 1rem;
-  justify-content: center;
-  flex-wrap: wrap;
-  margin: 2rem 0;
+// ---------------------------------------------------------------------------
+// Stats row
+.stats-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 0.75rem;
+  margin: 1.5rem 0 2rem;
 
-  a {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.5rem;
-    padding: 0.75rem 1.5rem;
-    border-radius: 6px;
-    font-weight: 600;
-    font-size: 0.95rem;
-    text-decoration: none;
-    transition: all 0.2s ease;
+  .stat {
+    background: $card-bg;
+    border: 1px solid $border-color;
+    border-top: 3px solid $primary-blue;
+    border-radius: 8px;
+    padding: 0.8rem 0.75rem;
+    text-align: center;
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
 
-    &.btn-primary {
-      background: $primary-blue;
-      color: white;
-      box-shadow: 0 2px 8px rgba($primary-blue, 0.3);
-
-      &:hover {
-        background: $deep-blue;
-        transform: translateY(-1px);
-        box-shadow: 0 4px 12px rgba($primary-blue, 0.4);
-      }
+    .stat-value {
+      font-size: 1.5rem;
+      font-weight: 700;
+      color: $deep-blue;
+      line-height: 1.2;
     }
 
-    &.btn-secondary {
-      background: transparent;
-      color: white;
-      border: 2px solid rgba(white, 0.6);
+    .stat-label-top {
+      font-size: 1.05rem;
+      font-weight: 700;
+      color: $deep-blue;
+      line-height: 1.3;
+    }
+
+    .stat-label {
+      font-size: 0.78rem;
+      color: $text-secondary;
+      line-height: 1.35;
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Table of contents
+.toc {
+  background: #f7fafd;
+  border: 1px solid $border-color;
+  border-radius: 8px;
+  padding: 1rem 1.25rem;
+  margin: 1.5rem 0 2.25rem;
+
+  > strong {
+    color: $deep-blue;
+    font-size: 0.95rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+
+  .toc-list {
+    columns: 2;
+    column-gap: 2.5rem;
+    margin: 0.6rem 0 0.25rem;
+    padding-left: 1.25rem;
+    font-size: 0.9rem;
+
+    li {
+      margin: 0.2rem 0;
+      padding-left: 0.25rem;
+    }
+
+    a {
+      color: $text-primary;
 
       &:hover {
-        background: rgba(white, 0.1);
-        border-color: white;
+        color: $primary-blue;
       }
     }
   }
 }
 
+// ---------------------------------------------------------------------------
+// Architecture diagram
+.arch-wrap {
+  background: $card-bg;
+  border: 1px solid $border-color;
+  border-radius: 10px;
+  padding: 1.25rem;
+  margin: 1.5rem 0;
+  overflow-x: auto;
+
+  svg {
+    display: block;
+    width: 100%;
+    min-width: 640px;
+    height: auto;
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Feature grid
 .feature-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-  gap: 1.5rem;
+  gap: 1.25rem;
   margin: 1.5rem 0 2.5rem;
 
   .feature-card {
     background: $card-bg;
     border: 1px solid $border-color;
     border-radius: 10px;
-    padding: 1.5rem;
+    padding: 1.4rem;
     transition: all 0.2s ease;
 
     &:hover {
@@ -130,11 +281,12 @@ $accent-orange: #ff6d00;
       color: $text-secondary;
       font-size: 0.9rem;
       margin: 0;
-      line-height: 1.5;
+      line-height: 1.55;
     }
   }
 }
 
+// ---------------------------------------------------------------------------
 // Workflow steps
 .workflow-steps {
   counter-reset: step;
@@ -143,14 +295,14 @@ $accent-orange: #ff6d00;
   .step {
     display: flex;
     gap: 1rem;
-    margin-bottom: 1.5rem;
+    margin-bottom: 1.4rem;
     align-items: flex-start;
 
     &::before {
       counter-increment: step;
       content: counter(step);
       background: $primary-blue;
-      color: white;
+      color: #ffffff;
       width: 36px;
       height: 36px;
       border-radius: 50%;
@@ -172,18 +324,19 @@ $accent-orange: #ff6d00;
         color: $text-secondary;
         margin: 0;
         font-size: 0.92rem;
-        line-height: 1.5;
+        line-height: 1.55;
       }
     }
   }
 }
 
+// ---------------------------------------------------------------------------
 // Metric badges
 .metric-badges {
   display: flex;
   gap: 1rem;
   flex-wrap: wrap;
-  margin: 1rem 0 2rem;
+  margin: 1rem 0 1.5rem;
 
   .metric-badge {
     background: $light-blue;
@@ -191,12 +344,13 @@ $accent-orange: #ff6d00;
     padding: 0.75rem 1rem;
     border-radius: 0 6px 6px 0;
     flex: 1;
-    min-width: 200px;
+    min-width: 220px;
 
     strong {
       color: $deep-blue;
       display: block;
       font-size: 1rem;
+      margin-bottom: 0.15rem;
     }
 
     span {
@@ -206,40 +360,7 @@ $accent-orange: #ff6d00;
   }
 }
 
-// Parameter table
-.param-table {
-  width: 100%;
-  border-collapse: collapse;
-  margin: 1rem 0;
-
-  th {
-    background: $deep-blue;
-    color: white;
-    padding: 0.75rem 1rem;
-    text-align: left;
-    font-weight: 600;
-    font-size: 0.9rem;
-  }
-
-  td {
-    padding: 0.6rem 1rem;
-    border-bottom: 1px solid $border-color;
-    font-size: 0.9rem;
-  }
-
-  tr:nth-child(even) {
-    background: #f8f9fa;
-  }
-
-  code {
-    background: #eef2f7;
-    padding: 0.15rem 0.4rem;
-    border-radius: 3px;
-    font-size: 0.85rem;
-    color: $deep-blue;
-  }
-}
-
+// ---------------------------------------------------------------------------
 // Info callout
 .callout {
   background: $light-blue;
@@ -251,13 +372,56 @@ $accent-orange: #ff6d00;
   p {
     margin: 0;
     color: $text-primary;
+
+    + p {
+      margin-top: 0.5rem;
+    }
   }
 
   strong {
     color: $deep-blue;
   }
+
+  a {
+    color: $deep-blue;
+  }
 }
 
+// ---------------------------------------------------------------------------
+// FAQ
+.faq-item {
+  border: 1px solid $border-color;
+  border-radius: 8px;
+  padding: 0.15rem 1.1rem;
+  margin: 0.6rem 0;
+  background: $card-bg;
+  transition: border-color 0.15s ease;
+
+  &[open] {
+    border-color: $primary-blue;
+  }
+
+  summary {
+    font-weight: 600;
+    color: $deep-blue;
+    cursor: pointer;
+    padding: 0.65rem 0;
+    font-size: 0.97rem;
+
+    &:hover {
+      color: $primary-blue;
+    }
+  }
+
+  p {
+    color: $text-secondary;
+    font-size: 0.92rem;
+    line-height: 1.6;
+    margin: 0 0 0.9rem;
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Code blocks
 pre, code {
   font-size: 0.88rem;
@@ -268,9 +432,10 @@ pre {
   border: 1px solid $border-color;
 }
 
+// ---------------------------------------------------------------------------
 // Citation box
 .citation-box {
-  background: #f5f5f5;
+  background: #f5f7f9;
   border: 1px solid $border-color;
   border-radius: 8px;
   padding: 1.25rem;
@@ -285,6 +450,7 @@ pre {
   }
 }
 
+// ---------------------------------------------------------------------------
 // Footer link section
 .link-grid {
   display: grid;
@@ -303,23 +469,50 @@ pre {
     text-decoration: none;
     color: $text-primary;
     font-weight: 500;
+    font-size: 0.92rem;
     transition: all 0.15s ease;
 
     &:hover {
       border-color: $primary-blue;
       color: $primary-blue;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+    }
+
+    svg {
+      flex-shrink: 0;
     }
   }
 }
 
+// ---------------------------------------------------------------------------
+// Site footer
+.site-footer {
+  border-top: 1px solid $border-color;
+  padding-top: 1.25rem;
+  color: $text-secondary;
+
+  a {
+    color: $deep-blue;
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Responsive
 @media (max-width: 600px) {
   .page-header {
-    padding: 2rem 1rem;
+    padding: 2.25rem 1rem;
 
     .project-name {
       font-size: 1.8rem;
     }
+
+    .project-tagline {
+      font-size: 1rem;
+    }
+  }
+
+  .toc .toc-list {
+    columns: 1;
   }
 
   .feature-grid {
@@ -329,5 +522,13 @@ pre {
   .hero-buttons {
     flex-direction: column;
     align-items: stretch;
+
+    .btn {
+      justify-content: center;
+    }
+  }
+
+  .stats-row {
+    grid-template-columns: repeat(2, 1fr);
   }
 }

@@ -1,7 +1,11 @@
 title: Self-Calibrating LISFLOOD-FP
-description: Automatic calibration of flood models using multi-objective optimization with gauge data and satellite observations
+description: >-
+  Automatic, multi-objective calibration of flood inundation models against
+  gauge data (NSE, KGE) and satellite-derived flood extents (IoU).
 theme: jekyll-theme-cayman
-show_downloads: true
+lang: en-US
+repository: urabbani/self-calibrating-lisflood-fp
+show_downloads: false
 github:
   repository_url: https://github.com/urabbani/self-calibrating-lisflood-fp
   owner_url: https://github.com/urabbani
