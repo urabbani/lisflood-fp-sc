@@ -209,3 +209,119 @@ class TestEvaluateSetsParams:
 
         # Adapter should have the proposed parameters
         assert adapter.current_params == test_params
+
+
+class TestDischargeAlignment:
+    """Tests for temporal alignment of obs (datetime64) vs sim (seconds)"""
+
+    def _loop(self, start_date):
+        adapter = FakeAdapter()
+        n = 10
+        t0 = np.datetime64(start_date)
+        obs_ts = t0 + np.arange(n).astype("timedelta64[h]")
+        storm = {
+            "start_date": start_date,
+            "observations": {
+                "gauge": {"discharge": np.arange(n, dtype=float),
+                          "timestamps": obs_ts},
+                "satellite": {"mask": np.ones((5, 5))}
+            }
+        }
+        return AutoCalibrationLoop(adapter, storm,
+                                   {"nse": 0.5, "kge": 0.5, "iou": 0.5},
+                                   {"nse": 0.4, "kge": 0.3, "iou": 0.3})
+
+    def test_sim_seconds_anchored_to_start_date(self):
+        loop = self._loop("2026-06-01T00:00:00Z")
+        result = SimulationResult(
+            discharge={"timestamps": np.arange(10) * 3600.0 + 1800.0,
+                       "values": np.arange(10) + 0.5},
+            inundation={"grid": np.ones((5, 5))},
+            success=True,
+        )
+        obs, sim = loop._align_discharge(result)
+        assert len(obs) == len(sim)
+        assert np.allclose(sim, obs + 0.5, atol=0.6)
+
+    def test_numeric_timestamps(self):
+        loop = self._loop("2026-06-01T00:00:00Z")
+        result = SimulationResult(
+            discharge={"timestamps": np.arange(10, dtype=float),
+                       "values": np.arange(10, dtype=float)},
+            inundation={"grid": np.ones((5, 5))},
+            success=True,
+        )
+        obs, sim = loop._align_discharge(result)
+        assert np.allclose(obs, sim)
+
+    def test_missing_timestamps_falls_back_to_truncation(self):
+        loop = self._loop("2026-06-01T00:00:00Z")
+        result = SimulationResult(
+            discharge={"timestamps": np.array([]), "values": np.arange(5)},
+            inundation={"grid": np.ones((5, 5))},
+            success=True,
+        )
+        obs, sim = loop._align_discharge(result)
+        assert len(obs) == len(sim) == 5
+
+
+class TestMaskAlignment:
+    def test_equal_shapes_unchanged(self):
+        a = np.ones((4, 4))
+        out1, out2 = AutoCalibrationLoop._align_masks(a, a.copy(), None, None)
+        assert out1.shape == out2.shape == (4, 4)
+
+    def test_crop_without_transforms(self):
+        a = np.ones((4, 6))
+        b = np.ones((3, 5))
+        out1, out2 = AutoCalibrationLoop._align_masks(a, b, None, None)
+        assert out1.shape == out2.shape == (3, 5)
+
+    def test_reproject_with_transforms(self):
+        from rasterio.transform import from_origin
+        obs = np.ones((1, 1), dtype=np.uint8)
+        sim = np.zeros((2, 2))
+        obs_t = from_origin(0, 30, 30, 30)
+        sim_t = from_origin(0, 30, 15, 15)
+        out_obs, out_sim = AutoCalibrationLoop._align_masks(obs, sim, obs_t, sim_t)
+        assert out_obs.shape == (2, 2)
+        assert out_obs.sum() > 0
+
+
+class TestLessonRecording:
+    def test_performance_drop_lesson_no_keyerror(self):
+        """Regression: iterating values as keys raised KeyError."""
+        loop = make_loop()
+        prev = CalibrationResult(
+            0, {"friction": 0.05, "theta": 0.70},
+            {"nse": 0.8, "kge": 0.8, "iou": 0.8}, 0.8)
+        cur = CalibrationResult(
+            1, {"friction": 0.07, "theta": 0.68},
+            {"nse": 0.5, "kge": 0.5, "iou": 0.5}, 0.5)
+        loop.history.extend([prev, cur])
+        loop.iteration = 1
+
+        loop._record_lessons(cur)
+
+        assert any(l["type"] == "performance_drop" for l in loop.lessons)
+
+
+class TestAllFailuresHandled:
+    def test_run_with_no_successful_simulation(self):
+        class FailingAdapter(FakeAdapter):
+            def run_simulation(self, storm_event):
+                return SimulationResult(success=False, error="boom")
+
+        adapter = FailingAdapter()
+        storm = {
+            "observations": {
+                "gauge": {"discharge": np.ones(10)},
+                "satellite": {"mask": np.ones((5, 5))}
+            }
+        }
+        loop = AutoCalibrationLoop(adapter, storm,
+                                   {"nse": 0.5, "kge": 0.5, "iou": 0.5},
+                                   {"nse": 0.4, "kge": 0.3, "iou": 0.3})
+        results = loop.run(max_iterations=3, verbose=False)
+        assert results["best_params"] == {}
+        assert results["iterations"] == 3

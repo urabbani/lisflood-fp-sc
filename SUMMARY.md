@@ -2,6 +2,11 @@
 
 I've created a complete self-calibrating flood simulation framework specifically adapted for your LISFLOOD-FP 8.2 version.
 
+> **Status update (v0.2.0):** the calibration pipeline is tested end-to-end
+> (88 tests, CI) against the contract-compatible reference model; the
+> integrated LISFLOOD-FP fork does not compile upstream — see README
+> "Building LISFLOOD-FP" for options.
+
 ## 📦 What Was Built
 
 ### ✅ Complete Framework Structure
@@ -15,13 +20,17 @@ flood-autocalib/
 ├── main.py                            # Entry point
 │
 ├── config/
-│   ├── project.yaml.example            # Generic config template
+│   ├── project_demo.yaml              # Working end-to-end demo (reference model)
 │   └── project_lisflood82.yaml.example # LISFLOOD-FP 8.2 config ⭐
+│
+├── scripts/
+│   ├── build_lisflood.py             # Attempt compile of src/lisflood-fp
+│   ├── make_demo_data.py             # Synthetic demo dataset
+│   └── reference_model.py            # File-contract model for demo/tests
 │
 ├── models/
 │   ├── adapter.py                     # Base adapter interface
-│   ├── lisflood/adapter.py           # Generic LISFLOOD-FP adapter
-│   └── lisflood82/adapter.py        # YOUR LISFLOOD-FP 8.2 adapter ⭐
+│   └── lisflood82/adapter.py        # LISFLOOD-FP 8.2 file-contract adapter ⭐
 │
 ├── calibration/
 │   ├── metrics.py                    # NSE, KGE, IoU calculations
@@ -49,16 +58,16 @@ flood-autocalib/
    - ACC_NUGRID (Non-uniform grid)
 
 2. **GPU Acceleration**
-   - CUDA support with `-cuda` flag
+   - CUDA support via the `cuda` keyword in the .par (`use_cuda` in config)
    - 5-20x speedup over CPU
 
-3. **11 Calibratable Parameters**
+3. **10 Calibratable Parameters** (names match the model parser keywords)
    - `fpfric`: Floodplain Manning's n
    - `SGCn`: Sub-grid channel Manning's n
-   - `infinity`: Infiltration rate
-   - `courant`: CFL number
+   - `infiltration`: Infiltration rate
+   - `cfl`: CFL number
    - `theta`: Time-stepping parameter
-   - `depth_thresh`: Minimum depth threshold
+   - `depththresh`: Minimum depth threshold
    - `gravity`: Gravitational acceleration
    - `max_Froude`: Maximum Froude number
    - `SGCr`: Sub-grid channel multiplier
@@ -71,18 +80,25 @@ flood-autocalib/
 
 ## 🚀 Quick Start (3 Steps)
 
-### Step 1: Build Your LISFLOOD-FP 8.2
+### Step 1: Get a Model Executable
+
+**No model? Skip to the demo** — `python scripts/make_demo_data.py &&
+python main.py --config config/project_demo.yaml --save-plots` runs the full
+loop against `scripts/reference_model.py`.
+
+**With LISFLOOD-FP:** note the integrated fork does not currently compile
+(upstream storage-migration defect — see README "Building LISFLOOD-FP").
+Point `model.executable` at any working LISFLOOD-FP build honoring the `.par`
+in / `.max`, `.wd`, `.discharge` out contract, or try
+`python scripts/build_lisflood.py --cuda` to build the fork yourself:
 
 ```bash
-cd /home/umair/.openclaw/workspace
 git clone https://github.com/urabbani/lisflood-fp_8.2_update.git
 cd lisflood-fp_8.2_update
 mkdir build && cd build
 cmake .. -D_CONFIG=../config/local
 make -j
 ```
-
-**Result:** Executable at `build/lisflood`
 
 ### Step 2: Configure Framework
 

@@ -1,0 +1,68 @@
+# Demo configuration — runs end-to-end with the synthetic dataset in data/
+# and the reference model (scripts/reference_model.py) as the simulation engine.
+#
+# Prerequisite: python scripts/make_demo_data.py
+#
+# To calibrate with a real LISFLOOD-FP binary, set:
+#   model.executable: /path/to/lisflood   (or "auto" for src/lisflood-fp/build)
+
+project:
+  name: "synthetic-valley-demo"
+  description: "End-to-end demo of the self-calibration loop"
+
+model:
+  type: "lisflood82"
+  executable: "scripts/reference_model.py"  # contract-compatible stand-in
+  param_template: "data/lisflood/template.par"
+  output_dir: "data/outputs/lisflood82/"
+  use_cuda: false
+  verbose: true
+  solver: "ACC"
+
+input_data:
+  rainfall:
+    path: null  # boundary-driven demo (no rainfall forcing)
+    start_date: "2026-06-01T00:00:00Z"
+    end_date: "2026-06-07T23:59:59Z"
+
+  terrain:
+    path: "data/terrain/dem.asc"
+    crs: "EPSG:32642"
+    resolution: 30
+
+  boundary_discharge:
+    path: "data/boundary/upstream.bci"
+    location: "upstream"
+
+calibration:
+  max_iterations: 40
+  target_metrics:
+    nse: 0.80
+    kge: 0.80
+    iou: 0.80
+
+  objective_weights:
+    nse: 0.40
+    kge: 0.30
+    iou: 0.30
+
+observations:
+  gauges:
+    - id: "gauge_001"
+      path: "data/observations/gauges/gauge_001.csv"
+      name: "Demo gauge"
+      variable: "discharge"
+      unit: "m3/s"
+
+  satellite:
+    - product: "reference"
+      path: "data/observations/satellite/flood_mask.tif"
+      timestamp: "2026-06-03T10:00:00Z"
+      description: "Peak inundation (max depth > 0.1 m) from the reference run"
+      auto_extract:
+        enabled: false
+
+logging:
+  level: "INFO"
+  file: "logs/calibration_demo.log"
+  console: true

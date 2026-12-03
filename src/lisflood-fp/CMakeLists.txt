@@ -90,10 +90,12 @@ target_link_libraries(lisflood PRIVATE lisflood-base)
 target_link_options(lisflood PRIVATE -O3 -static)
 
 
-# --- CUDA Support (Conditional) ---
-set(CMAKE_CUDA_COMPILER_WORKS TRUE)
-enable_language(CUDA)
-if (CMAKE_CUDA_COMPILER)
+# --- CUDA Support (Opt-in: build with -D_CUDA=1, see scripts/build_lisflood.py --cuda) ---
+if (_CUDA)
+	set(CMAKE_CUDA_COMPILER_WORKS TRUE)
+	enable_language(CUDA)
+endif()
+if (_CUDA AND CMAKE_CUDA_COMPILER)
 	find_package(CUDA REQUIRED)
 	include_directories(${CUDA_INCLUDE_DIRS})
 	message(STATUS "CUDA Compiler Found: ${CMAKE_CUDA_COMPILER}")

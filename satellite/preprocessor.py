@@ -71,10 +71,10 @@ class SatelliteInundation:
         n_cols = int(x_range / self.model_resolution)
         n_rows = int(y_range / self.model_resolution)
         
-        # Create target transform
+        # Create target transform (origin = top-left of the extent)
         dst_transform = from_origin(
-            extent[1],  # top-right x
-            extent[3],  # top-right y
+            extent[0],  # left x
+            extent[3],  # top y
             self.model_resolution,
             self.model_resolution
         )

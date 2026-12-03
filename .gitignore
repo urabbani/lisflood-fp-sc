@@ -17,6 +17,10 @@ data/outputs/
 data/observations/gauges/*.csv
 data/observations/satellite/*.tif
 
+# ...but the synthetic demo dataset ships with the repo
+!data/observations/gauges/gauge_001.csv
+!data/observations/satellite/flood_mask.tif
+
 # Logs
 logs/
 

@@ -70,21 +70,21 @@ def load_gauge_data(file_path: str) -> Dict[str, np.ndarray]:
         if value_col is None:
             value_col = df.columns[1]
         
-        # Parse timestamps
-        timestamps = pd.to_datetime(df[time_col])
+        # Parse timestamps (tz-aware parse, normalized to UTC)
+        timestamps = pd.to_datetime(df[time_col], utc=True)
         discharge = df[value_col].values.astype(np.float64)
-        
+
         # Handle NaN values
         mask = ~np.isnan(discharge)
         timestamps = timestamps[mask]
         discharge = discharge[mask]
-        
+
         print(f"   Loaded {len(discharge)} gauge observations from {file_path}")
-        print(f"   Time range: {timestamps[0]} to {timestamps[-1]}")
+        print(f"   Time range: {timestamps.iloc[0]} to {timestamps.iloc[-1]}")
         print(f"   Discharge range: {discharge.min():.2f} - {discharge.max():.2f} m³/s")
-        
+
         return {
-            "timestamps": timestamps.values,
+            "timestamps": timestamps.values,  # numpy datetime64 (UTC)
             "discharge": discharge
         }
     
@@ -140,12 +140,18 @@ def validate_input_data(config: Dict[str, Any]) -> bool:
         True if all valid, raises exception otherwise
     """
     print("\n🔍 Validating input data...")
-    
-    # Check rainfall data
-    rainfall_path = config["input_data"]["rainfall"]["path"]
-    if not Path(rainfall_path).exists():
-        raise FileNotFoundError(f"Rainfall data not found: {rainfall_path}")
-    print(f"   ✓ Rainfall: {rainfall_path}")
+
+    # Rainfall is optional (boundary-only runs), but dates must be present
+    rainfall = config["input_data"]["rainfall"]
+    if not rainfall.get("start_date") or not rainfall.get("end_date"):
+        raise ValueError("input_data.rainfall requires start_date and end_date")
+    rainfall_path = rainfall.get("path")
+    if rainfall_path:
+        if not Path(rainfall_path).exists():
+            raise FileNotFoundError(f"Rainfall data not found: {rainfall_path}")
+        print(f"   ✓ Rainfall: {rainfall_path}")
+    else:
+        print("   ✓ Rainfall: none (boundary-driven run)")
     
     # Check terrain (DEM)
     terrain_path = config["input_data"]["terrain"]["path"]
@@ -153,8 +159,9 @@ def validate_input_data(config: Dict[str, Any]) -> bool:
         raise FileNotFoundError(f"Terrain data not found: {terrain_path}")
     print(f"   ✓ Terrain: {terrain_path}")
     
-    # Check boundary discharge
-    boundary_path = config["input_data"]["boundary_discharge"]
+    # Check boundary discharge (string path or {path: ...} dict)
+    boundary = config["input_data"]["boundary_discharge"]
+    boundary_path = boundary.get("path") if isinstance(boundary, dict) else boundary
     if not Path(boundary_path).exists():
         raise FileNotFoundError(f"Boundary discharge not found: {boundary_path}")
     print(f"   ✓ Boundary discharge: {boundary_path}")
@@ -233,52 +240,74 @@ def align_temporal_data(obs_timestamps: np.ndarray,
 def align_spatial_data(obs_grid: np.ndarray,
                       sim_grid: np.ndarray,
                       obs_transform,
-                      sim_transform) -> tuple:
+                      sim_transform,
+                      obs_crs=None,
+                      sim_crs=None) -> tuple:
     """
-    Align observed and simulated spatial grids to same resolution/crs.
-    
+    Align observed and simulated spatial grids.
+
+    Reprojects the observed grid onto the simulation grid (nearest
+    neighbour, suitable for binary masks and depth grids). Falls back to
+    cropping to the common shape when rasterio warping is not applicable.
+
     Args:
         obs_grid: Observed grid
         sim_grid: Simulated grid
         obs_transform: Rasterio transform for observed grid
         sim_transform: Rasterio transform for simulated grid
-    
+        obs_crs: Optional CRS of the observed grid
+        sim_crs: Optional CRS of the simulated grid
+
     Returns:
         Tuple of (aligned_obs, aligned_sim)
     """
-    # Simple implementation: crop/resize to common shape
+    import logging
     from rasterio.warp import reproject, Resampling
-    
-    # Find common bounds (intersection)
-    obs_bounds = rasterio.transform.array_bounds(
-        obs_grid.shape[0], obs_grid.shape[1], obs_transform
-    )
-    sim_bounds = rasterio.transform.array_bounds(
-        sim_grid.shape[0], sim_grid.shape[1], sim_transform
-    )
-    
-    # Common bounds (intersection)
-    min_x = max(obs_bounds[0], sim_bounds[0])
-    max_x = min(obs_bounds[2], sim_bounds[2])
-    min_y = max(obs_bounds[1], sim_bounds[1])
-    max_y = min(obs_bounds[3], sim_bounds[3])
-    
-    print(f"   Aligning spatial grids to common bounds")
-    print(f"   Intersection: x=[{min_x:.2f}, {max_x:.2f}], y=[{min_y:.2f}, {max_y:.2f}]")
-    
-    # NOTE: Full reprojection not yet implemented.
-    # Currently only crops grids to common shape.
-    # TODO: Implement proper rasterio.warp.reproject for CRS/resolution alignment.
-    if obs_grid.shape != sim_grid.shape:
-        print(f"   Warning: Grid shapes differ: {obs_grid.shape} vs {sim_grid.shape}")
-        print(f"   Using smaller shape: {tuple(min(s) for s in zip(obs_grid.shape, sim_grid.shape))}")
-        
-        min_rows = min(obs_grid.shape[0], sim_grid.shape[0])
-        min_cols = min(obs_grid.shape[1], sim_grid.shape[1])
-        
-        return (
-            obs_grid[:min_rows, :min_cols],
-            sim_grid[:min_rows, :min_cols]
-        )
-    
-    return obs_grid, sim_grid
+
+    logger = logging.getLogger(__name__)
+
+    if obs_grid.shape == sim_grid.shape and obs_transform == sim_transform:
+        return obs_grid, sim_grid
+
+    try:
+        if obs_crs is None and sim_crs is None:
+            # Same (unspecified) CRS: pure affine nearest-neighbour remap
+            aligned_obs = _affine_remap_nearest(
+                obs_grid, obs_transform, sim_grid.shape, sim_transform)
+        else:
+            aligned_obs = np.zeros(sim_grid.shape, dtype=obs_grid.dtype)
+            reproject(
+                source=obs_grid,
+                destination=aligned_obs,
+                src_transform=obs_transform,
+                src_crs=obs_crs,
+                dst_transform=sim_transform,
+                dst_crs=sim_crs,
+                resampling=Resampling.nearest,
+            )
+        print("   Aligned observed grid onto simulation grid")
+        return aligned_obs, sim_grid
+    except Exception as e:
+        logger.warning("Grid alignment failed (%s); cropping to common shape", e)
+
+    min_rows = min(obs_grid.shape[0], sim_grid.shape[0])
+    min_cols = min(obs_grid.shape[1], sim_grid.shape[1])
+    return obs_grid[:min_rows, :min_cols], sim_grid[:min_rows, :min_cols]
+
+
+def _affine_remap_nearest(obs_grid, obs_transform, dst_shape, sim_transform):
+    """Sample obs at simulation cell centres (assumes same coordinate CRS)."""
+    ys, xs = np.indices(dst_shape)
+    wx = sim_transform.c + (xs + 0.5) * sim_transform.a
+    wy = sim_transform.f + (ys + 0.5) * sim_transform.e
+
+    inv = ~obs_transform
+    col_row = inv * (wx, wy)
+    cols = np.floor(np.asarray(col_row[0])).astype(int)
+    rows = np.floor(np.asarray(col_row[1])).astype(int)
+
+    valid = ((rows >= 0) & (rows < obs_grid.shape[0])
+             & (cols >= 0) & (cols < obs_grid.shape[1]))
+    aligned = np.zeros(dst_shape, dtype=obs_grid.dtype)
+    aligned[valid] = obs_grid[rows[valid], cols[valid]]
+    return aligned

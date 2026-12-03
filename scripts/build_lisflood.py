@@ -36,6 +36,15 @@ def find_binary() -> Path | None:
     return None
 
 
+def _netcdf_headers_available() -> bool:
+    """Check for NetCDF development headers (needed by the 'local' config)."""
+    candidates = [
+        Path("/usr/include/netcdf.h"),
+        Path("/usr/local/include/netcdf.h"),
+    ]
+    return any(p.exists() for p in candidates)
+
+
 def check_dependencies() -> list[str]:
     """Check for required build tools. Returns list of missing."""
     missing = []
@@ -47,6 +56,14 @@ def check_dependencies() -> list[str]:
             missing.append("cmake")
     except FileNotFoundError:
         missing.append("cmake")
+
+    # Check nvcc (this fork only compiles with CUDA enabled)
+    try:
+        result = subprocess.run(["nvcc", "--version"], capture_output=True, text=True)
+        if result.returncode != 0:
+            missing.append("nvcc (CUDA toolkit)")
+    except FileNotFoundError:
+        missing.append("nvcc (CUDA toolkit)")
 
     # Check C++ compiler
     system = platform.system()
@@ -66,14 +83,39 @@ def check_dependencies() -> list[str]:
     return missing
 
 
-def build(clean: bool = False, cuda: bool = False, jobs: int | None = None) -> Path:
+CPU_BUILD_UNSUPPORTED = (
+    "The integrated LISFLOOD-FP fork only compiles its solver dispatch with "
+    "CUDA enabled (the CPU-only branch of main() is dead code upstream).\n"
+    "Use --cuda: the resulting binary still runs CPU-only simulations when "
+    "no GPU is present.\n"
+    "If nvcc rejects the default gcc, pass --host-compiler g++-12 (or g++-11)."
+)
+
+
+def _reset_build_dir():
+    """Clear CMake cache so configure can be retried with different options."""
+    for name in ("CMakeCache.txt", "CMakeFiles"):
+        target = BUILD_DIR / name
+        if target.exists():
+            shutil.rmtree(target) if target.is_dir() else target.unlink()
+
+
+def _cuda_host_fallbacks() -> list[str]:
+    """Older g++ versions usable as nvcc host compiler."""
+    return [c for c in ["g++-12", "g++-11"] if shutil.which(c)]
+
+
+def build(clean: bool = False, cuda: bool = False, jobs: int | None = None,
+          host_compiler: str | None = None) -> Path:
     """
     Build LISFLOOD-FP from source.
 
     Args:
         clean: Remove build directory first
-        cuda: Enable CUDA GPU acceleration
+        cuda: Enable CUDA GPU acceleration (required by this fork)
         jobs: Number of parallel jobs (default: CPU count)
+        host_compiler: Host C++ compiler for nvcc (auto-downgraded on
+                       incompatibility)
 
     Returns:
         Path to compiled binary
@@ -86,6 +128,9 @@ def build(clean: bool = False, cuda: bool = False, jobs: int | None = None) -> P
             f"LISFLOOD-FP source not found at {SOURCE_DIR}\n"
             f"Source should be in src/lisflood-fp/"
         )
+
+    if not cuda:
+        raise RuntimeError(CPU_BUILD_UNSUPPORTED)
 
     # Check dependencies
     missing = check_dependencies()
@@ -104,7 +149,7 @@ def build(clean: bool = False, cuda: bool = False, jobs: int | None = None) -> P
     BUILD_DIR.mkdir(parents=True, exist_ok=True)
 
     # Determine config file
-    config_dir = VENDOR_DIR / "config"
+    config_dir = SOURCE_DIR / "config"
     system = platform.system()
 
     if system == "Linux" or system == "Darwin":
@@ -112,25 +157,30 @@ def build(clean: bool = False, cuda: bool = False, jobs: int | None = None) -> P
     else:
         config_file = config_dir / "local"
 
-    # Check if config exists, fall back to creating one
+    # The 'local' config requires NetCDF development headers. Fall back to
+    # 'local-nonetcdf' when they are absent so CPU builds work out of the box.
+    if not _netcdf_headers_available() and (config_dir / "local-nonetcdf").exists():
+        print("NetCDF headers not found: building without NetCDF support")
+        config_file = config_dir / "local-nonetcdf"
+
     if not config_file.exists():
-        config_file = config_dir / "local"
-        config_file.parent.mkdir(parents=True, exist_ok=True)
-        config_file.write_text("# Auto-generated local config\n")
-        print(f"Created default config: {config_file}")
+        raise FileNotFoundError(
+            f"CMake config not found: {config_file}\n"
+            f"Expected a config file in {config_dir}"
+        )
 
     # CMake configure
     print("\n--- Configuring LISFLOOD-FP ---")
     cmake_args = [
-        "cmake", str(VENDOR_DIR),
-        f"-D_CONFIG=../config/local",
+        "cmake", str(SOURCE_DIR),
+        f"-D_CONFIG={config_file}",
     ]
 
-    if cuda:
-        cmake_args.append("-D_CUDA=1")
-        print("   CUDA GPU acceleration: ENABLED")
-    else:
-        print("   CUDA GPU acceleration: disabled (CPU-only build)")
+    cmake_args.append("-D_CUDA=1")
+    print("   CUDA GPU acceleration: ENABLED")
+    if host_compiler:
+        cmake_args.append(f"-DCMAKE_CUDA_HOST_COMPILER={host_compiler}")
+        print(f"   CUDA host compiler: {host_compiler}")
 
     print(f"   Build directory: {BUILD_DIR}")
     print(f"   Platform: {system}")
@@ -142,8 +192,25 @@ def build(clean: bool = False, cuda: bool = False, jobs: int | None = None) -> P
         text=True,
     )
 
+    # nvcc + very recent gcc is a common incompatibility (_Float128 errors).
+    # Retry once with an older g++ as host compiler before giving up.
+    if result.returncode != 0 and not host_compiler:
+        needs_older = any(
+            s in (result.stderr + result.stdout)
+            for s in ("_Float128", "unsupported GNU", "CMakeDetermineCUDACompiler")
+        )
+        fallbacks = _cuda_host_fallbacks()
+        if needs_older and fallbacks:
+            print(f"   nvcc/gcc incompatibility detected, retrying with {fallbacks[0]}")
+            _reset_build_dir()
+            return build(clean=False, cuda=cuda, jobs=jobs,
+                        host_compiler=fallbacks[0])
+
     if result.returncode != 0:
         print(f"\nCMake configure failed:\n{result.stderr}")
+        if any(s in (result.stderr + result.stdout) for s in ("_Float128", "unsupported GNU")):
+            print("Hint: nvcc does not support this gcc version. "
+                  "Install g++-12 and pass --host-compiler g++-12.")
         raise RuntimeError(f"CMake configure failed. See output above.")
 
     print("   CMake configure: OK")
@@ -194,7 +261,12 @@ def main():
     )
     parser.add_argument(
         "--cuda", action="store_true",
-        help="Enable CUDA GPU acceleration (requires CUDA toolkit)",
+        help="Enable CUDA GPU acceleration (required: this fork only builds with CUDA; "
+             "the binary still runs CPU-only simulations without a GPU)",
+    )
+    parser.add_argument(
+        "--host-compiler", type=str, default=None,
+        help="Host C++ compiler for nvcc (e.g. g++-12) if the default gcc is rejected",
     )
     parser.add_argument(
         "--force", action="store_true",
@@ -220,7 +292,8 @@ def main():
             return 0
 
     try:
-        binary = build(clean=args.clean, cuda=args.cuda, jobs=args.jobs)
+        binary = build(clean=args.clean, cuda=args.cuda, jobs=args.jobs,
+                       host_compiler=args.host_compiler)
         print(f"\nReady to use. Set in config:")
         print(f'  executable: "{binary}"')
         print(f'  # or use:')

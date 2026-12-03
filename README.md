@@ -2,10 +2,10 @@
 
 **Inspired by Andrej Karpathy's AutoResearch self-improving loops**
 
-A model-agnostic, self-improving flood simulation system with automatic calibration using gauge data and satellite-derived inundation extents.
+A model-agnostic flood-simulation calibration system that automatically optimizes hydraulic model parameters against gauge data (NSE/KGE) and satellite-derived inundation extents (IoU).
 
-**Version:** 0.1.1
-**Status:** Production Ready
+**Version:** 0.2.0
+**Status:** Research preview — calibration pipeline is tested end-to-end; LISFLOOD-FP binary support depends on the integrated fork (see [Building LISFLOOD-FP](#building-lisflood-fp))
 **Inspiration:** [karpathy/autoresearch](https://github.com/karpathy/autoresearch) + [aiming-lab/AutoResearchClaw](https://github.com/aiming-lab/AutoResearchClaw)
 
 ## Overview
@@ -31,12 +31,13 @@ User Input                     System                       Auto-Calibration
 
 ## Features
 
-- **Automatic Calibration**: No manual parameter tuning
-- **Multi-Objective**: Optimize NSE, KGE (temporal) and IoU (spatial)
-- **Satellite Integration**: Support Sentinel-1 SAR, Landsat, custom masks
-- **Model-Agnostic Architecture**: Easy to add other models (HEC-HMS, SWAT)
-- **Pareto Front Analysis**: Non-dominated parameter sets
-- **Lessons Learned**: MetaClaw integration for cross-run knowledge
+- **Automatic Calibration**: no manual parameter tuning — Latin-Hypercube exploration → local refinement → exploitation
+- **Multi-Objective**: optimize NSE, KGE (temporal) and IoU (spatial) with a Pareto front
+- **Temporal & Spatial Alignment**: discharge series interpolated onto a common clock; inundation grids reprojected onto the model grid
+- **Satellite Tooling**: MNDWI, SAR backscatter thresholding, mask smoothing/validation
+- **Model-Agnostic Architecture**: any model following the adapter contract can be plugged in
+- **Lessons Learned**: performance-drop and metric-tradeoff lessons recorded per run
+- **Contract-Compatible Reference Model**: full pipeline testable (and demo-able) without a compiled hydraulic model
 
 ## Quick Start
 
@@ -44,217 +45,189 @@ User Input                     System                       Auto-Calibration
 # 1. Install dependencies
 pip install -r requirements.txt
 
-# 2. Prepare input data
-cp config/project.yaml.example config/project.yaml
-# Edit config.yaml with your data paths
+# 2. Generate the synthetic demo dataset (valley DEM, gauge CSV, flood mask)
+python scripts/make_demo_data.py
 
-# 3. Run calibration
-python main.py --config config/project.yaml
+# 3. Run the end-to-end demo calibration (uses scripts/reference_model.py)
+python main.py --config config/project_demo.yaml --save-plots
 
 # 4. View results
-# - outputs/calibration_results.json (best parameters)
-# - outputs/pareto_front.png (multi-objective trade-offs)
-# - outputs/hydrograph_comparison.png (observed vs simulated)
-# - outputs/inundation_comparison.png (spatial comparison)
+# - data/outputs/lisflood82/calibration_results.json  (best parameters + history)
+# - data/outputs/lisflood82/calibrated.par            (calibrated parameter file)
+# - visualization/*.png                               (progress, Pareto, hydrograph, inundation)
 ```
+
+To calibrate against a real LISFLOOD-FP binary, copy `config/project_lisflood82.yaml.example`,
+set `model.executable` to your binary, and point the data paths at your basin.
 
 ## Input Data Requirements
 
 ### Required
-- **Rainfall**: Time series (CSV or NetCDF) with timestamps and mm/hour values
-- **Terrain (DEM)**: GeoTIFF with elevation (meters)
-- **Boundary Discharge**: Time series (CSV) for upstream boundary condition
+- **Terrain (DEM)**: ESRI ASCII grid (LISFLOOD convention) referenced from the `.par` template
+- **Boundary Discharge**: BCI time-series (TIME FLOW rows) for upstream forcing
+
+### Optional
+- **Rainfall**: NetCDF/ASCII rainfall (dates still required in config for time anchoring)
 
 ### Validation Data
-- **Discharge Observations**: Gauge data (CSV) with timestamps and m³/s
-- **Inundation Extent**: Satellite-derived flood mask (GeoTIFF, binary or probability)
+- **Discharge Observations**: gauge CSV (timestamp, discharge m³/s)
+- **Inundation Extent**: satellite-derived flood mask (GeoTIFF, binary or depth)
 
 ## Output
 
-- **Calibrated LISFLOOD-FP parameters** (.par file)
-- **Calibration metrics** (NSE, KGE, IoU)
-- **Pareto front** visualization
-- **Comparison plots** (hydrograph, inundation)
-- **Lessons learned** (for future runs via MetaClaw)
+- **Calibrated parameters** (.par file) and `calibration_results.json`
+- **Calibration metrics** (NSE, KGE, IoU) per iteration
+- **Pareto front** of non-dominated parameter sets
+- **Comparison plots** (hydrograph, inundation, parameter evolution)
+- **Lessons learned** (recorded; MetaClaw export planned)
 
 ## Architecture
 
 ```
 flood-autocalib/
 ├── src/
-│   └── lisflood-fp/        # LISFLOOD-FP 8.2 source (integrated)
+│   └── lisflood-fp/        # LISFLOOD-FP 8.2 fork source (see build note)
 ├── scripts/
-│   └── build_lisflood.py   # Compile integrated source
+│   ├── build_lisflood.py   # Attempt compilation of the integrated source
+│   ├── make_demo_data.py   # Generate the synthetic demo dataset
+│   └── reference_model.py  # LISFLOOD-file-contract model for tests/demo
 ├── config/
-│   └── project.yaml.example
+│   ├── project_demo.yaml            # Working end-to-end demo config
+│   └── project_lisflood82.yaml.example
 ├── models/
-│   ├── adapter.py          # Base adapter interface
-│   ├── lisflood/
-│   │   └── adapter.py      # LISFLOOD-FP implementation
+│   ├── adapter.py          # Base adapter interface (model-agnostic)
 │   └── lisflood82/
-│       └── adapter.py       # LISFLOOD-FP 8.2 (GPU, ACC/FV1/FV2/DG2)
+│       └── adapter.py      # LISFLOOD-FP 8.2 adapter (GPU, solvers, .par I/O)
 ├── calibration/
-│   ├── metrics.py          # NSE, KGE, IoU
-│   └── loop.py             # Auto-calibration loop
+│   ├── metrics.py          # NSE, KGE, IoU, F1, timing, composite score
+│   └── loop.py             # Auto-calibration loop + Pareto + lessons
 ├── data/
-│   └── preprocessing.py    # Input data validation
+│   ├── preprocessing.py    # Data loading, validation, temporal/spatial alignment
+│   ├── terrain/dem.asc     # Demo DEM (synthetic)
+│   ├── boundary/           # Demo BCI boundary
+│   └── lisflood/           # template.par, gauges.txt
 ├── satellite/
-│   └── preprocessor.py     # Satellite data alignment
-├── tests/                  # Unit tests (63 tests)
+│   └── preprocessor.py     # Satellite mask extraction & grid alignment
+├── tests/                  # 88 unit + integration tests
 ├── visualization/
-│   └── plots.py            # Calibration visualization
+│   └── plots.py            # Calibration visualizations
 ├── main.py                 # Entry point
 └── requirements.txt
 ```
 
 ## Building LISFLOOD-FP
 
-The LISFLOOD-FP 8.2 source is integrated directly into the repository. The framework auto-compiles it when `executable: "auto"` is set in config.
+⚠️ **The integrated LISFLOOD-FP 8.2 fork in `src/lisflood-fp/` does not currently
+compile.** The upstream repository (urabbani/lisflood-fp_8.2_update) contains a
+half-completed storage migration: `src/lisflood.h` uses `std::vector` arrays while
+the solver `.cpp` files still use pointer arithmetic, and the non-CUDA branch of
+`main()` references undeclared variables. These are upstream defects, not framework
+bugs.
 
-```bash
-# Manual build (optional — auto-builds if needed)
-python scripts/build_lisflood.py           # CPU-only
-python scripts/build_lisflood.py --cuda    # With GPU acceleration
-python scripts/build_lisflood.py --force   # Rebuild
-```
+Options:
 
-**Build prerequisites:**
-- CMake >= 3.13
-- C++14 compiler (GCC 5+, Clang 3.4+, or MSVC 2017+)
-- Optional: CUDA Toolkit >= 9.0 (for GPU acceleration)
-- Optional: NetCDF libraries (for NetCDF I/O)
+1. **Use a prebuilt LISFLOOD-FP binary** — set `model.executable` in your config to
+   any working LISFLOOD-FP build (the adapter only needs the `.par` in / `.max`,
+   `.wd`, `.discharge` out contract).
+2. **Fix the fork** and build with:
+   ```bash
+   python scripts/build_lisflood.py --cuda   # CUDA toolkit required; see hints
+   ```
+   The build script auto-downgrades the nvcc host compiler (g++-12) when needed.
+3. **Run the pipeline without the model** using `scripts/reference_model.py`
+   (the demo config) — this exercises the full calibration stack.
+
+The framework's calibration logic, alignment, metrics, and outputs are fully
+functional and covered by CI (`.github/workflows/tests.yml`).
 
 ## Configuration Example
 
 ```yaml
-project:
-  name: "indus-basin-demo"
-
-# Model adapter
 model:
-  type: "lisflood-fp"
-  executable: "/path/to/lisflood-fp"
+  type: "lisflood82"
+  executable: "auto"          # or "/path/to/lisflood", or a .py model script
   param_template: "data/lisflood/template.par"
-  output_dir: "data/outputs/lisflood/"
+  output_dir: "data/outputs/lisflood82/"
+  use_cuda: false
+  solver: "ACC"               # ACC | FV1 | FV2 | DG2 | ACC_NUGRID
 
-# Input data paths
-input_data:
-  rainfall: "data/rainfall/rainfall_202606.nc"
-  terrain: "data/terrain/dem.tif"
-  boundary_discharge: "data/boundary/upstream_discharge.csv"
-
-# Calibration settings
 calibration:
   max_iterations: 100
-  target_metrics:
-    nse: 0.85
-    kge: 0.80
-    iou: 0.70
-  objective_weights:
-    nse: 0.40
-    kge: 0.30
-    iou: 0.30
+  target_metrics: {nse: 0.85, kge: 0.80, iou: 0.70}
+  objective_weights: {nse: 0.40, kge: 0.30, iou: 0.30}
 
-# Validation data
 observations:
   gauges:
-    - id: "gauge_001"
-      path: "data/observations/gauges/gauge_001.csv"
-      location: [67.123, 24.567]
-
+    - path: "data/observations/gauges/gauge_001.csv"
   satellite:
-    - product: "sentinel1"
-      path: "data/observations/satellite/flood_mask.tif"
-      timestamp: "2026-06-03T10:00:00Z"
-      # Optional: auto-extract via GEE
-      auto_extract:
-        enabled: false
-        ee_aoi: "data/basin_boundary.geojson"
-        ee_date_range: ["2026-06-01", "2026-06-07"]
+    - path: "data/observations/satellite/flood_mask.tif"
 
-# Surrogate model (speed up calibration)
-surrogate:
-  enabled: true
-  retrain_interval: 10
-  model_type: "gaussian_process"
-
-# MetaClaw integration
-metaclaw:
-  enabled: true
-  skills_dir: "~/.metaclaw/skills/flood-calibration/"
-  lesson_to_skill:
-    min_severity: "warning"
-    max_skills_per_run: 5
+logging: {level: "INFO", file: "logs/calibration.log", console: true}
 ```
+
+Planned integrations (not yet implemented; keep `enabled: false` in config):
+surrogate-accelerated search (Gaussian process) and MetaClaw cross-run learning.
 
 ## How It Works
 
-1. **Data Preprocessing**: Validate and align input data (rainfall, terrain, boundary)
-2. **Parameter Initialization**: Load LISFLOOD-FP template with parameter ranges
-3. **Calibration Loop** (AutoResearch-style):
-   - Agent proposes new parameters (exploration → exploitation)
-   - Run LISFLOOD-FP simulation
-   - Compute metrics: NSE, KGE (temporal) + IoU (spatial)
-   - Update Pareto front
-   - Record lessons for MetaClaw
-4. **Surrogate Acceleration** (optional):
-   - Train GP model on historical runs
-   - Use Expected Improvement to propose next parameters
-   - Validate with LISFLOOD-FP
-5. **Output**: Best parameters + visualization
+1. **Validation**: input files checked before any simulation runs
+2. **Parameter search**: Latin Hypercube sampling (iters 0–9) → Gaussian local search around the best (10–29) → fine perturbation (30+)
+3. **Simulation**: parameters written to a valid `.par` (real parser keywords), model invoked with `cwd = output_dir`
+4. **Evaluation**: discharge aligned on a common time axis (datetime ↔ seconds), inundation grids aligned/reprojected; NSE/KGE/IoU computed and validated
+5. **Selection**: Pareto front maintained; composite score drives best-parameter tracking
+6. **Learning**: performance drops and metric trade-offs recorded as lessons
+7. **Output**: `calibrated.par`, full JSON history, plots
 
-## Satellite Water Extraction (Optional)
+## Calibratable Parameters
 
-```python
-# Enable automatic extraction in config.yaml
-satellite:
-  auto_extract:
-    enabled: true
-    ee_aoi: "data/basin_boundary.geojson"
-    ee_date_range: ["2026-06-01", "2026-06-07"]
-    products: ["COPERNICUS/S1_GRD", "LANDSAT/LC08/C02/T1"]
-    water_threshold: -0.1  # MNDWI threshold
-```
+Parameter names match the keywords accepted by the model's input parser (`pars.cpp`):
 
-This uses Google Earth Engine to:
-- Query Sentinel-1 SAR and Landsat data
-- Extract water indices (MNDWI, backscatter thresholding)
-- Generate flood masks aligned to model grid
+| Parameter | Description | Range |
+|-----------|-------------|-------|
+| `fpfric` | Floodplain Manning's n | 0.01–0.1 |
+| `SGCn` | Sub-grid channel Manning's n | 0.02–0.06 |
+| `infiltration` | Infiltration rate (m/s) | 0.0–0.001 |
+| `cfl` | CFL number | 0.3–0.9 |
+| `theta` | Time-stepping parameter | 0.5–1.0 |
+| `depththresh` | Minimum depth threshold (m) | 0.0005–0.01 |
+| `gravity` | Gravitational acceleration (m/s²) | 9.7–9.9 |
+| `max_Froude` | Maximum Froude number | 1.0–10000.0 |
+| `SGCr` | Sub-grid channel multiplier | 0.1–0.2 |
+| `SGCp` | Sub-grid channel exponent | 0.7–0.85 |
 
 ## Metrics
 
-### Temporal (Hydrograph)
-- **NSE**: Nash-Sutcliffe Efficiency (0-1, higher is better)
-- **KGE**: Kling-Gupta Efficiency (-∞ to 1, higher is better)
-
-### Spatial (Inundation)
-- **IoU**: Intersection over Union (0-1, higher is better)
-- **F1 Score**: Binary classification accuracy
-
-### Composite Score
-
-```
-Score = 0.4 * NSE + 0.3 * KGE + 0.3 * IoU
-```
-
-(Tunable weights in config.yaml)
+- **NSE** — Nash-Sutcliffe Efficiency (-∞ to 1)
+- **KGE** — Kling-Gupta Efficiency (-∞ to 1)
+- **IoU** — Intersection over Union (0–1)
+- **F1 / timing error / peak-flow error** — diagnostics
+- **Composite score** — `0.4·NSE + 0.3·KGE + 0.3·IoU` (tunable weights)
 
 ## Pareto Front
 
-When objectives conflict (e.g., NSE improves but IoU drops), the system maintains a Pareto front of non-dominated solutions. You can choose:
+When objectives conflict (e.g., NSE improves but IoU drops), the system maintains
+a Pareto front of non-dominated solutions: overall-best, peak-flow-focused,
+spatially-accurate, or balanced.
 
-- **Overall best** (highest composite score)
-- **Peak-flow focused** (higher NSE)
-- **Spatially accurate** (higher IoU)
-- **Balanced** (middle of Pareto front)
+## Testing
+
+```bash
+python -m pytest tests/ -v
+```
+
+88 tests: metrics math, loop strategies, Pareto/convergence/lessons, alignment,
+adapter `.par` generation and output parsing, plus an end-to-end integration suite
+driving the real calibration loop through the contract-compatible reference model.
+CI runs on every push/PR (Python 3.10–3.12).
 
 ## Future Extensions
 
 - [ ] HEC-HMS adapter
 - [ ] SWAT adapter
+- [ ] Surrogate (GP) accelerated search
+- [ ] MetaClaw lesson export
+- [ ] Google Earth Engine automatic mask extraction
 - [ ] Ensemble Kalman Filter (sequential calibration)
-- [ ] Physics-Informed Neural Network (PINN) surrogate
-- [ ] Multi-catchment calibration with transfer learning
 - [ ] Real-time calibration during flood events
 
 ## License
@@ -262,8 +235,6 @@ When objectives conflict (e.g., NSE improves but IoU drops), the system maintain
 MIT License
 
 ## Citation
-
-If you use this code, please cite:
 
 ```bibtex
 @software{flood_autocalib,

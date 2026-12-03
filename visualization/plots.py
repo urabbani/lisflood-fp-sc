@@ -125,53 +125,74 @@ def plot_pareto_front(pareto_front: List[Dict[str, Any]],
     print(f"   Saved Pareto front: {output_path}")
 
 
+def _relative_hours(ts):
+    """Convert timestamps to hours since series start.
+
+    datetime64 -> hours since first value; numeric -> seconds since start
+    (the model convention) divided by 3600.
+    """
+    arr = np.asarray(ts)
+    if np.issubdtype(arr.dtype, np.datetime64):
+        return (arr - arr[0]) / np.timedelta64(1, "h")
+    return arr.astype(float) / 3600.0
+
+
 def plot_hydrograph_comparison(gauge_data: Dict[str, np.ndarray],
                              simulated_data: Dict[str, np.ndarray],
                              output_path: str):
     """
     Plot observed vs simulated discharge hydrograph.
-    
+
+    Both series are converted to a common relative-hours axis; the
+    simulated series is interpolated onto the observed times for the
+    metric overlay.
+
     Args:
         gauge_data: Dict with "timestamps" and "discharge"
-        simulated_data: Dict with "timestamps" and "values"
+        simulated_data: Dict with "timestamps" (seconds) and "values"
         output_path: Path to save plot
     """
+    obs_hours = _relative_hours(gauge_data["timestamps"])
+    obs_q = np.asarray(gauge_data["discharge"], dtype=float)
+    sim_hours = _relative_hours(simulated_data["timestamps"])
+    sim_q = np.asarray(simulated_data["values"], dtype=float)
+
+    # Interpolate simulated onto observed time grid for comparison/metrics
+    order = np.argsort(sim_hours)
+    lo = max(obs_hours[0], sim_hours[order[0]])
+    hi = min(obs_hours[-1], sim_hours[order[-1]])
+    if hi > lo:
+        mask = (obs_hours >= lo) & (obs_hours <= hi)
+        sim_on_obs = np.interp(obs_hours[mask], sim_hours[order], sim_q[order])
+        obs_plot_q = obs_q[mask]
+        obs_plot_t = obs_hours[mask]
+    else:
+        obs_plot_q, obs_plot_t, sim_on_obs = obs_q, obs_hours, sim_q
+
     fig, ax = plt.subplots(figsize=(14, 6))
-    
-    obs_time = gauge_data["timestamps"]
-    obs_q = gauge_data["discharge"]
-    sim_time = simulated_data["timestamps"]
-    sim_q = simulated_data["values"]
-    
-    # Align lengths (crop to shorter)
-    min_len = min(len(obs_q), len(sim_q))
-    obs_q = obs_q[:min_len]
-    sim_q = sim_q[:min_len]
-    obs_time = obs_time[:min_len]
-    sim_time = sim_time[:min_len]
-    
-    # Plot
-    ax.plot(obs_time, obs_q, 'b-', linewidth=2, label='Observed', alpha=0.7)
-    ax.plot(sim_time, sim_q, 'r--', linewidth=2, label='Simulated', alpha=0.7)
-    
-    ax.set_xlabel('Time (hours)', fontsize=12)
+
+    ax.plot(obs_plot_t, obs_plot_q, 'b-', linewidth=2, label='Observed', alpha=0.7)
+    ax.plot(sim_hours, sim_q, 'r--', linewidth=2, label='Simulated', alpha=0.7)
+
+    ax.set_xlabel('Time (hours since start)', fontsize=12)
     ax.set_ylabel('Discharge (m³/s)', fontsize=12)
     ax.set_title('Hydrograph Comparison', fontsize=14, fontweight='bold')
     ax.legend(loc='best', fontsize=11)
     ax.grid(True, alpha=0.3)
-    
-    # Calculate metrics
+
+    # Calculate metrics on aligned series
     from calibration.metrics import CalibrationMetrics
     metrics = CalibrationMetrics()
-    nse = metrics.nash_sutcliffe(obs_q, sim_q)
-    kge = metrics.kling_gupta(obs_q, sim_q)
-    
-    # Add text box with metrics
-    textstr = f'NSE = {nse:.3f}\nKGE = {kge:.3f}'
+    if hi > lo and len(obs_plot_q) > 1:
+        nse = metrics.nash_sutcliffe(obs_plot_q, sim_on_obs)
+        kge = metrics.kling_gupta(obs_plot_q, sim_on_obs)
+        textstr = f'NSE = {nse:.3f}\nKGE = {kge:.3f}'
+    else:
+        textstr = 'NSE = n/a (no common time range)\nKGE = n/a'
     props = dict(boxstyle='round', facecolor='wheat', alpha=0.5)
     ax.text(0.05, 0.95, textstr, transform=ax.transAxes, fontsize=11,
             verticalalignment='top', bbox=props)
-    
+
     plt.tight_layout()
     plt.savefig(output_path, dpi=300, bbox_inches='tight')
     plt.close()

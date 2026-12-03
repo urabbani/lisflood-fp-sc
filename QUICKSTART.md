@@ -10,11 +10,27 @@ cd /mnt/d/flood-autocalib
 pip install -r requirements.txt
 ```
 
-## Project Setup
+## Try the Demo First
+
+No compiled hydraulic model needed — the demo runs the full calibration loop
+against `scripts/reference_model.py` (same `.par` in / `.max`/`.wd`/`.discharge`
+out contract as LISFLOOD-FP):
 
 ```bash
-# Copy example configuration
-cp config/project.yaml.example config/project.yaml
+# Generate the synthetic demo dataset (DEM, boundary, gauge CSV, flood mask)
+python scripts/make_demo_data.py
+
+# Run a 40-iteration demo calibration
+python main.py --config config/project_demo.yaml --save-plots
+```
+
+Results land in `data/outputs/lisflood82/` and `visualization/`.
+
+## Project Setup (Your Own Basin)
+
+```bash
+# Copy the example configuration for your model
+cp config/project_lisflood82.yaml.example config/project.yaml
 
 # Edit configuration with your data paths
 nano config/project.yaml
@@ -58,10 +74,11 @@ flood-autocalib/
 │   │   ├── gauges/             # Gauge data (CSV)
 │   │   └── satellite/          # Flood masks (GeoTIFF)
 │   └── outputs/
-│       └── lisflood/           # Model outputs
+│       └── lisflood82/         # Model outputs
+├── scripts/                    # build_lisflood.py, make_demo_data.py, reference_model.py
 ├── models/
-│   └── lisflood/
-│       └── template.par         # LISFLOOD-FP parameter template
+│   └── lisflood82/
+│       └── adapter.py          # LISFLOOD-FP 8.2 file-contract adapter
 ├── visualization/               # Calibration plots
 └── logs/                       # Log files
 ```
@@ -86,14 +103,26 @@ timestamp,discharge
 
 ### LISFLOOD-FP Template (.par)
 
+Keyword names must match what the model parser accepts (`pars.cpp`) — unknown
+keywords are silently ignored:
+
 ```text
-FRICTION: 0.035
-INFILTRATION: 0.002
-MANNING_N: 0.035
-EVAPORATION: 0.0
-THETA: 0.7
-...
+DEMfile ../terrain/dem.asc
+bcifile ../boundary/upstream.bci
+gaugefile gauges.txt
+resroot ./simulation
+sim_time 604800
+fpfric 0.035
+SGCn 0.035
+infiltration 0.0002
+cfl 0.7
+theta 1.0
+depththresh 0.001
+saveint 3600
+acceleration
 ```
+
+See `data/lisflood/template.par` for a complete working template.
 
 ## Running Calibration
 
@@ -126,11 +155,11 @@ python main.py --config config/project.yaml --verbose --save-plots
 After calibration completes:
 
 ```
-data/outputs/lisflood/
+data/outputs/lisflood82/
 ├── calibration_results.json    # Best parameters + history
 ├── calibrated.par             # Calibrated .par file
-├── sim.par                    # Last simulation parameters
-└── [LISFLOOD-FP outputs]
+├── simulation.par             # Last simulation parameters
+└── [model outputs: simulation.max/.wd/.discharge]
 
 visualization/
 ├── calibration_progress.png    # Metrics over iterations
@@ -205,8 +234,8 @@ Check LISFLOOD-FP template parameters are within physical bounds:
 
 1. **Validate on different storm events** to test generalizability
 2. **Adjust objective weights** based on your priorities
-3. **Enable surrogate model** for faster convergence (in config.yaml)
-4. **Integrate MetaClaw** for cross-run learning (future)
+3. Surrogate-model acceleration and MetaClaw cross-run learning are planned
+   (config sections exist but keep them `enabled: false` until implemented)
 
 ## Getting Help
 

@@ -21,13 +21,13 @@ Flood model calibration is traditionally **manual, time-consuming, and subjectiv
 
 **What it does:**
 
-- Automatically finds optimal Manning's n, infiltration, CFL, and 8 other parameters
+- Automatically finds optimal Manning's n, infiltration, CFL, and 7 other parameters
 - Simultaneously calibrates against **discharge gauges** and **satellite flood extents**
 - Maintains a **Pareto front** so you can choose between peak-flow accuracy, spatial accuracy, or balanced solutions
 - Learns from previous runs to accelerate future calibrations
 
 <div class="callout">
-  <p><strong>Built for LISFLOOD-FP 8.2</strong> — supports all solvers (ACC, FV1, FV2, DG2, ACC_NUGRID), GPU acceleration via CUDA, and 11 calibratable hydraulic parameters. The architecture is model-agnostic, so adapters for HEC-HMS, SWAT, and others can be added.</p>
+  <p><strong>Built for LISFLOOD-FP 8.2</strong> — supports all solvers (ACC, FV1, FV2, DG2, ACC_NUGRID), GPU acceleration via CUDA, and 10 calibratable hydraulic parameters. Any model honoring the LISFLOOD file contract can be plugged in, and a contract-compatible reference model makes the whole pipeline demo-able without a compiled solver.</p>
 </div>
 
 ## Key Features
@@ -56,12 +56,12 @@ Flood model calibration is traditionally **manual, time-consuming, and subjectiv
   <div class="feature-card">
     <div class="feature-icon">🧠</div>
     <h4>Lessons Learned</h4>
-    <p>Records parameter correlations and trade-offs from each run. Future calibrations in similar basins converge faster.</p>
+    <p>Records parameter correlations and metric trade-offs from each run, ready for cross-run learning integrations.</p>
   </div>
   <div class="feature-card">
-    <div class="feature-icon">🚀</div>
-    <h4>Surrogate Modeling</h4>
-    <p>Optional Gaussian Process surrogate trained on historical runs uses Expected Improvement to propose better parameters with fewer simulations.</p>
+    <div class="feature-icon">🧪</div>
+    <h4>Reference Model & Demo</h4>
+    <p>A synthetic dataset and contract-compatible reference model exercise the full calibration loop end-to-end — no compiled solver needed (also drives CI).</p>
   </div>
 </div>
 
@@ -110,17 +110,14 @@ cd self-calibrating-lisflood-fp
 # Install dependencies
 pip install -r requirements.txt
 
-# LISFLOOD-FP 8.2 auto-compiles on first run, or build manually:
-python scripts/build_lisflood.py --cuda
+# Try the demo — full calibration loop, no compiled solver needed
+python scripts/make_demo_data.py
+python main.py --config config/project_demo.yaml --save-plots
 
-# Configure your project
-cp config/project.yaml.example config/project.yaml
-# Edit config.yaml with your data paths and calibration targets
+# For your own basin: configure and run
+cp config/project_lisflood82.yaml.example config/project.yaml
+# Edit config.yaml with your executable and data paths
 
-# Run calibration
-python main.py --config config/project.yaml
-
-# With visualization output
 python main.py --config config/project.yaml --save-plots
 ```
 
@@ -153,21 +150,21 @@ python main.py --config config/project.yaml --save-plots
 
 ## Calibratable Parameters
 
-The adapter exposes 11 LISFLOOD-FP parameters for automatic optimization:
+The adapter exposes 10 LISFLOOD-FP parameters for automatic optimization
+(names match the keywords accepted by the model's input parser):
 
 | Parameter | Description | Range |
 |-----------|-------------|-------|
 | `fpfric` | Floodplain Manning's roughness coefficient | 0.01 - 0.10 |
 | `SGCn` | Sub-grid channel Manning's roughness | 0.02 - 0.06 |
-| `infinity` | Infiltration rate (m/s) | 0.0 - 0.001 |
-| `courant` | CFL number for adaptive time-stepping | 0.3 - 0.9 |
+| `infiltration` | Infiltration rate (m/s) | 0.0 - 0.001 |
+| `cfl` | CFL number for adaptive time-stepping | 0.3 - 0.9 |
 | `theta` | Time-stepping weight parameter | 0.5 - 1.0 |
-| `depth_thresh` | Minimum depth threshold (m) | 0.0005 - 0.01 |
+| `depththresh` | Minimum depth threshold (m) | 0.0005 - 0.01 |
 | `gravity` | Gravitational acceleration (m/s2) | 9.7 - 9.9 |
 | `max_Froude` | Maximum Froude number | 1.0 - 10000.0 |
 | `SGCr` | Sub-grid channel width multiplier | 0.1 - 0.2 |
 | `SGCp` | Sub-grid channel exponent | 0.7 - 0.85 |
-| `SGCd` | Sub-grid channel depth | 0.5 - 5.0 |
 
 ## Calibration Strategy
 
@@ -190,8 +187,8 @@ project:
   name: "my-basin-study"
 
 model:
-  type: "lisflood-fp"
-  executable: "auto"          # auto-compiles from integrated source
+  type: "lisflood82"
+  executable: "/path/to/lisflood"   # any build honoring the .par/.max/.wd/.discharge contract
   param_template: "data/lisflood/template.par"
 
 input_data:
@@ -221,14 +218,14 @@ observations:
       timestamp: "2026-06-03T10:00:00Z"
 ```
 
-See the full [configuration example](https://github.com/urabbani/self-calibrating-lisflood-fp/blob/main/config/project.yaml.example) for all options including surrogate modeling and MetaClaw integration.
+See the [LISFLOOD-FP 8.2 configuration example](https://github.com/urabbani/self-calibrating-lisflood-fp/blob/main/config/project_lisflood82.yaml.example) for all options. Surrogate modeling and MetaClaw integration are planned (config sections exist, keep them disabled).
 
 ## Input Data Requirements
 
 **Required inputs:**
-- **Rainfall** — Time series (CSV or NetCDF) with timestamps and mm/hour values
-- **Terrain (DEM)** — GeoTIFF with elevation in meters
-- **Boundary Discharge** — Time series (CSV) for upstream boundary condition
+- **Rainfall** — optional (boundary-driven runs); timestamps still required in config
+- **Terrain (DEM)** — ESRI ASCII grid (LISFLOOD convention) with elevation in meters
+- **Boundary Discharge** — BCI time series (TIME FLOW rows) for upstream boundary condition
 
 **Validation data:**
 - **Discharge Observations** — Gauge data (CSV) with timestamps and m3/s
@@ -254,7 +251,9 @@ The framework follows a modular adapter pattern:
 - **`satellite/preprocessor.py`** — Flood mask alignment and water extraction
 - **`visualization/plots.py`** — Diagnostic and output plotting
 
-**Test suite:** 63 unit tests covering metrics, calibration loop, adapter validation, and satellite preprocessing.
+**Test suite:** 88 unit and integration tests covering metrics, calibration loop, alignment, adapter `.par` I/O, and satellite preprocessing, plus an end-to-end run through the reference model. CI (GitHub Actions, Python 3.10–3.12) runs on every push.
+
+> **Model binary note:** the integrated LISFLOOD-FP 8.2 fork does not currently compile (upstream defect); use any working LISFLOOD-FP build for the file contract, or run the demo/reference-model pipeline. See the README's "Building LISFLOOD-FP" section.
 
 ## Roadmap
 

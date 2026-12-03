@@ -99,13 +99,76 @@ class AutoCalibrationLoop:
         
         return params
     
+    def _align_discharge(self, result) -> Tuple[np.ndarray, np.ndarray]:
+        """
+        Align observed and simulated discharge in time.
+
+        Observed timestamps may be datetime64 (anchored to the storm
+        start_date) or numeric seconds; simulated timestamps are seconds
+        since simulation start. Falls back to truncation when timestamps
+        are unusable.
+        """
+        obs = np.asarray(self.storm_event["observations"]["gauge"]["discharge"],
+                         dtype=float)
+        sim = np.asarray(result.discharge.get("values", []), dtype=float)
+        obs_ts = self.storm_event["observations"]["gauge"].get("timestamps")
+        sim_ts = result.discharge.get("timestamps")
+
+        if (obs_ts is None or sim_ts is None or len(obs_ts) != len(obs)
+                or len(sim_ts) != len(sim) or len(obs) == 0 or len(sim) == 0):
+            n = min(len(obs), len(sim))
+            return obs[:n], sim[:n]
+
+        obs_arr = np.asarray(obs_ts)
+        sim_t = np.asarray(sim_ts, dtype=float)
+
+        if np.issubdtype(obs_arr.dtype, np.datetime64):
+            obs_t = (obs_arr.astype("datetime64[s]").astype("int64")).astype(float)
+            start = self.storm_event.get("start_date")
+            sim_anchor = None
+            if start is not None:
+                try:
+                    sim_anchor = np.datetime64(start, "s").astype("int64")
+                except Exception:
+                    sim_anchor = None
+            if sim_anchor is not None:
+                sim_t = sim_anchor + sim_t
+            else:
+                sim_t = sim_t + obs_t[0]  # assume both start together
+        else:
+            obs_t = np.asarray(obs_arr, dtype=float)
+
+        lo = max(obs_t[0], sim_t[0])
+        hi = min(obs_t[-1], sim_t[-1])
+        if not hi > lo:
+            n = min(len(obs), len(sim))
+            return obs[:n], sim[:n]
+
+        mask = (obs_t >= lo) & (obs_t <= hi)
+        order = np.argsort(sim_t)
+        sim_interp = np.interp(obs_t[mask], sim_t[order], sim[order])
+        return obs[mask], sim_interp
+
+    @staticmethod
+    def _align_masks(obs: np.ndarray, sim: np.ndarray,
+                     obs_transform, sim_transform) -> Tuple[np.ndarray, np.ndarray]:
+        """Align observed/simulated inundation grids (reproject or crop)."""
+        if obs.shape == sim.shape:
+            return obs, sim
+        if obs_transform is not None and sim_transform is not None:
+            from data.preprocessing import align_spatial_data
+            return align_spatial_data(obs, sim, obs_transform, sim_transform)
+        min_rows = min(obs.shape[0], sim.shape[0])
+        min_cols = min(obs.shape[1], sim.shape[1])
+        return obs[:min_rows, :min_cols], sim[:min_rows, :min_cols]
+
     def evaluate(self, params: Dict[str, float]) -> Tuple[Dict[str, float], bool, str]:
         """
         Run simulation and compute metrics.
-        
+
         Args:
             params: Parameter set to evaluate
-        
+
         Returns:
             Tuple of (metrics_dict, success, error_message)
         """
@@ -113,45 +176,53 @@ class AutoCalibrationLoop:
         if not self.model.validate_parameters(params):
             metrics = {"nse": -np.inf, "kge": -np.inf, "iou": 0.0}
             return metrics, False, "Invalid parameters"
-        
+
         # 2. Apply parameters to model
         self.model.set_parameters(params)
 
         # 3. Run simulation
         result = self.model.run_simulation(self.storm_event)
-        
+
         if not result.success:
             metrics = {"nse": -np.inf, "kge": -np.inf, "iou": 0.0}
             return metrics, False, result.error
 
         # 4. Extract outputs
-        discharge_obs = self.storm_event["observations"]["gauge"]["discharge"]
-        discharge_sim = result.discharge["values"]
-        inundation_obs = self.storm_event["observations"]["satellite"]["mask"]
-        inundation_sim = result.inundation["grid"]
-        
-        # Align discharge time series (if lengths differ)
-        if len(discharge_obs) != len(discharge_sim):
-            min_len = min(len(discharge_obs), len(discharge_sim))
-            discharge_obs = discharge_obs[:min_len]
-            discharge_sim = discharge_sim[:min_len]
-        
+        discharge_obs, discharge_sim = self._align_discharge(result)
+
+        satellite = self.storm_event["observations"]["satellite"]
+        inundation_obs = np.asarray(satellite["mask"])
+        inundation_sim = np.asarray(result.inundation.get("grid", np.array([])))
+
+        if discharge_sim.size == 0:
+            metrics = {"nse": -np.inf, "kge": -np.inf, "iou": 0.0}
+            return metrics, False, "Simulation produced no discharge output"
+        if inundation_sim.size == 0:
+            metrics = {"nse": -np.inf, "kge": -np.inf, "iou": 0.0}
+            return metrics, False, "Simulation produced no inundation output"
+
+        inundation_obs, inundation_sim = self._align_masks(
+            inundation_obs, inundation_sim,
+            satellite.get("transform"),
+            result.inundation.get("transform"),
+        )
+
         # 5. Compute metrics
         metrics = {
             "nse": self.metrics.nash_sutcliffe(discharge_obs, discharge_sim),
             "kge": self.metrics.kling_gupta(discharge_obs, discharge_sim),
             "iou": self.metrics.iou(inundation_obs, inundation_sim),
         }
-        
+
         # 6. Validate metrics
         is_valid, msg = self.metrics.validate_metrics(metrics)
         if not is_valid:
             return metrics, False, msg
-        
+
         # 7. Composite score
         score = self.metrics.composite_score(metrics, self.weights)
         metrics["score"] = score
-        
+
         return metrics, True, ""
     
     def update_pareto_front(self, result: CalibrationResult):
@@ -293,7 +364,7 @@ class AutoCalibrationLoop:
                 "previous_score": previous.score,
                 "new_score": result.score,
                 "param_changes": diff_params,
-                "suggestion": f"Avoid increasing {[k for k in diff_params.values() if diff_params[k] > 0]}"
+                "suggestion": f"Avoid increasing {[k for k, v in diff_params.items() if v > 0]}"
             })
         
         # Lesson: Metric-specific trade-offs
@@ -327,7 +398,7 @@ class AutoCalibrationLoop:
             result = self.run_iteration()
             
             if verbose:
-                print(f"Iter {self.iteration:3d}: "
+                print(f"Iter {result.iteration:3d}: "
                       f"NSE={result.metrics['nse']:.3f}, "
                       f"KGE={result.metrics['kge']:.3f}, "
                       f"IoU={result.metrics['iou']:.3f}, "
@@ -335,10 +406,14 @@ class AutoCalibrationLoop:
         
         # Summary
         print(f"\n✅ Calibration complete after {self.iteration} iterations")
-        print(f"   Best: NSE={self.best_metrics['nse']:.3f}, "
-              f"KGE={self.best_metrics['kge']:.3f}, "
-              f"IoU={self.best_metrics['iou']:.3f}, "
-              f"Score={self.best_score:.3f}")
+        if not self.best_metrics:
+            print("   ⚠️  No simulation completed successfully — "
+                  "check the model executable, input data, and output paths")
+        else:
+            print(f"   Best: NSE={self.best_metrics['nse']:.3f}, "
+                  f"KGE={self.best_metrics['kge']:.3f}, "
+                  f"IoU={self.best_metrics['iou']:.3f}, "
+                  f"Score={self.best_score:.3f}")
         print(f"   Pareto front: {len(self.pareto_front)} non-dominated solutions")
         print(f"   Lessons learned: {len(self.lessons)}")
         

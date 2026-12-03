@@ -2,20 +2,37 @@
 
 This guide will help you set up the Self-Calibrating LISFLOOD-FP framework with your specific version: **urabbani/lisflood-fp_8.2_update**
 
+## ⚠️ Build Status First
+
+The integrated fork (`src/lisflood-fp/`, and its upstream
+urabbani/lisflood-fp_8.2_update) **does not currently compile** — the header
+uses `std::vector` storage while the solver `.cpp` files still use pointer
+arithmetic, and the non-CUDA branch of `main()` references undeclared
+variables. These are upstream defects.
+
+Until the fork is repaired, either:
+- point `model.executable` at **any working LISFLOOD-FP build** (the adapter
+  only needs the `.par` in / `.max`, `.wd`, `.discharge` out contract), or
+- run the framework's demo with `scripts/reference_model.py`
+  (`config/project_demo.yaml`).
+
+`python scripts/build_lisflood.py --cuda` attempts the compile (CUDA toolkit
+required; it auto-downgrades the nvcc host compiler to g++-12 on toolchain
+mismatches) and reports the upstream errors verbatim if it fails.
+
 ## 🚀 Quick Setup
 
-### 1. Clone Your LISFLOOD-FP Repository
+### 1. Get a Working LISFLOOD-FP Binary
 
 ```bash
-# Clone your LISFLOOD-FP 8.2 version
-cd /home/umair/.openclaw/workspace
+# Option A: build the fork (currently expected to fail upstream)
 git clone https://github.com/urabbani/lisflood-fp_8.2_update.git
 cd lisflood-fp_8.2_update
-
-# Build LISFLOOD-FP 8.2
 mkdir build && cd build
 cmake .. -D_CONFIG=../config/local
-make -j  # Build with all cores
+make -j
+
+# Option B: any other LISFLOOD-FP build honoring the same file contract
 ```
 
 **Note:** After building, the executable will be at `build/lisflood`
@@ -92,18 +109,23 @@ model:
    # Create a basic .par template
    # Location: data/lisflood/template.par
    
-   # Example template.par:
+   # Example template.par (keywords as accepted by pars.cpp; unknown
+   # keywords are silently ignored by the model):
    DEMfile ../terrain/dem.asc
-   resroot ./results/sim1
-   nsim_time 604800
+   gaugefile gauges.txt
+   resroot ./simulation
+   sim_time 604800
    fpfric 0.035
-   infinity 0.0001
-   courant 0.7
+   infiltration 0.0001
+   cfl 0.7
    theta 1.0
-   depth_thresh 0.001
+   depththresh 0.001
    saveint 3600
    massint 3600
+   acceleration
    ```
+
+   A complete working template ships at `data/lisflood/template.par`.
 
 #### Validation Data
 
@@ -171,7 +193,7 @@ flood-autocalib/
 
 ### GPU Acceleration
 
-Enable CUDA in configuration:
+Enable CUDA in configuration (the adapter adds/removes the bare `cuda` line in the .par):
 
 ```yaml
 model:
@@ -188,10 +210,10 @@ The framework can automatically calibrate these LISFLOOD-FP 8.2 parameters:
 |-----------|-------------|--------|-------|
 | `fpfric` | Floodplain Manning's n | 0.01-0.1 | s/m^(1/3) |
 | `SGCn` | Sub-grid channel Manning's n | 0.02-0.06 | s/m^(1/3) |
-| `infinity` | Infiltration rate | 0.0-0.001 | m/s |
-| `courant` | CFL number | 0.3-0.9 | - |
+| `infiltration` | Infiltration rate | 0.0-0.001 | m/s |
+| `cfl` | CFL number | 0.3-0.9 | - |
 | `theta` | Time-stepping parameter | 0.5-1.0 | - |
-| `depth_thresh` | Minimum depth threshold | 0.0005-0.01 | m |
+| `depththresh` | Minimum depth threshold | 0.0005-0.01 | m |
 | `gravity` | Gravitational acceleration | 9.7-9.9 | m/s² |
 | `max_Froude` | Maximum Froude number | 1.0-10000 | - |
 | `SGCr` | Sub-grid channel multiplier | 0.1-0.2 | - |
@@ -310,13 +332,13 @@ model:
 **Possible causes:**
 1. DEM has NaN values or incorrect CRS
 2. Boundary condition file has wrong format
-3. Time step too large (reduce `courant` parameter)
+3. Time step too large (reduce `cfl` parameter)
 4. Memory limits (use 64-bit version)
 
 **Solutions:**
 1. Validate DEM: `gdalinfo data/terrain/dem.asc`
 2. Check BCI file format
-3. Reduce CFL number: `courant: 0.5`
+3. Reduce CFL number: `cfl: 0.5`
 4. Increase swap or use GPU
 
 ### No Output Files

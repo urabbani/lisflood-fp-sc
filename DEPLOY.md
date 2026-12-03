@@ -1,5 +1,11 @@
 # Deployment Instructions: Self-Calibrating LISFLOOD-FP
 
+> **Historical note:** this document records the original v0.1.0 publishing
+> process. It is out of date in places (file list, parameter count, config
+> names). The current state of the project is described in README.md
+> (v0.2.0); the repository is already published at
+> https://github.com/urabbani/self-calibrating-lisflood-fp.
+
 ## 🎉 Framework Committed!
 
 All files have been committed to git with a comprehensive commit message documenting the v0.1.0 release.

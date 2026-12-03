@@ -19,10 +19,19 @@ This file provides context and instructions for Claude, Codex, and other AI assi
 ## Quick Context
 
 - **Main model:** LISFLOOD-FP 8.2 (GPU-accelerated)
-- **Integrated source:** src/lisflood-fp/ (LISFLOOD-FP 8.2 with auto-compilation)
+- **Integrated source:** src/lisflood-fp/ (LISFLOOD-FP 8.2 fork — does NOT currently compile; upstream defects. See "Model binary status" below)
+- **Reference model:** scripts/reference_model.py implements the same file contract (.par in; .max/.wd/.discharge out) and drives the demo + E2E tests
 - **Inspiration:** AutoResearch (karpathy) + AutoResearchClaw (aiming-lab)
 - **Calibration metrics:** NSE, KGE (temporal) + IoU (spatial)
-- **Calibratable parameters:** 11 total (friction, infiltration, CFL, etc.)
+- **Calibratable parameters:** 10 (names match the parser keywords in pars.cpp)
+
+### Model binary status (important)
+
+The integrated fork fails to compile (vector/pointer storage mismatch in the
+solver files; undeclared variables in the non-CUDA branch of main()). The
+framework validates end-to-end against scripts/reference_model.py
+(config/project_demo.yaml). For real basins, set model.executable to any
+working LISFLOOD-FP binary — only the file contract matters.
 
 ---
 
@@ -33,24 +42,32 @@ flood-autocalib/
 ├── src/                       # Integrated LISFLOOD-FP 8.2 source
 │   └── lisflood-fp/
 ├── config/                    # Configuration files
-│   ├── project.yaml.example
+│   ├── project_demo.yaml     # Working end-to-end demo (reference model)
 │   └── project_lisflood82.yaml.example  # LISFLOOD-FP 8.2 specific
 ├── models/                    # Model adapters
 │   ├── adapter.py            # Base interface
-│   ├── lisflood/adapter.py  # Generic LISFLOOD-FP
 │   └── lisflood82/adapter.py # LISFLOOD-FP 8.2 (with GPU)
 ├── calibration/               # Calibration logic
 │   ├── metrics.py            # NSE, KGE, IoU calculations
-│   └── loop.py               # Auto-calibration loop
-├── data/                      # Data processing
-│   └── preprocessing.py     # Data loading & validation
+│   └── loop.py               # Auto-calibration loop (alignment, Pareto, lessons)
+├── data/                      # Data processing + demo dataset
+│   ├── preprocessing.py     # Loading, validation, temporal/spatial alignment
+│   ├── terrain/dem.asc      # Synthetic demo DEM
+│   ├── boundary/upstream.bci
+│   └── lisflood/            # template.par, gauges.txt
 ├── satellite/                 # Satellite data handling
-│   └── preprocessor.py     # Flood mask alignment
-├── tests/                     # Unit tests (pytest)
+│   └── preprocessor.py     # Mask extraction & grid alignment
+├── scripts/                   # Build + demo + reference model
+│   ├── build_lisflood.py    # Attempt compile of integrated source
+│   ├── make_demo_data.py    # Generate synthetic demo dataset
+│   └── reference_model.py   # File-contract model for demo/tests
+├── tests/                     # Unit + integration tests (pytest, 88 tests)
 │   ├── test_metrics.py       # Metric calculations
-│   ├── test_loop.py          # Calibration loop components
-│   ├── test_adapter.py       # Model adapter & parameter validation
-│   └── test_satellite.py     # Satellite preprocessing
+│   ├── test_loop.py          # Loop, alignment, lessons, failure handling
+│   ├── test_adapter.py       # Base adapter validation
+│   ├── test_adapter82.py     # .par generation & output parsing
+│   ├── test_satellite.py     # Satellite preprocessing
+│   └── test_e2e_reference.py # Full loop via reference model
 ├── visualization/             # Plotting
 │   └── plots.py             # Calibration visualizations
 ├── main.py                    # Entry point
@@ -72,8 +89,7 @@ All model adapters must implement:
 - `get_outputs()` - Extract discharge + inundation data
 
 **Implemented adapters:**
-- `LISFLOOD82Adapter` - For urabbani/lisflood-fp_8.2_update
-- `LISFLOODAdapter` - Generic LISFLOOD-FP
+- `LISFLOOD82Adapter` - LISFLOOD-FP 8.2 (and any model honoring its file contract; a `.py` executable is run with the current interpreter — see scripts/reference_model.py)
 
 ### 2. Calibration Loop
 
@@ -115,8 +131,8 @@ For each iteration:
 
 **Key features:**
 - Supports 5 solvers: ACC, FV1, FV2, DG2, ACC_NUGRID
-- GPU acceleration via CUDA (`-cuda` flag)
-- 11 calibratable parameters
+- GPU acceleration via CUDA (adapter manages the bare `cuda` line in the .par from `use_cuda`)
+- 10 calibratable parameters (names match the parser keywords in pars.cpp)
 - Automatic output extraction (.max, .wd, .discharge files)
 
 **Calibratable parameters:**
@@ -124,10 +140,10 @@ For each iteration:
 |-----------|-------------|--------|
 | fpfric | Floodplain Manning's n | 0.01-0.1 |
 | SGCn | Sub-grid channel Manning's n | 0.02-0.06 |
-| infinity | Infiltration rate (m/s) | 0.0-0.001 |
-| courant | CFL number | 0.3-0.9 |
+| infiltration | Infiltration rate (m/s) | 0.0-0.001 |
+| cfl | CFL number | 0.3-0.9 |
 | theta | Time-stepping parameter | 0.5-1.0 |
-| depth_thresh | Minimum depth threshold (m) | 0.0005-0.01 |
+| depththresh | Minimum depth threshold (m) | 0.0005-0.01 |
 | gravity | Gravitational acceleration (m/s²) | 9.7-9.9 |
 | max_Froude | Maximum Froude number | 1.0-10000.0 |
 | SGCr | Sub-grid channel multiplier | 0.1-0.2 |
@@ -174,11 +190,12 @@ For each iteration:
 ### Task: Run Calibration
 
 ```bash
-# Basic
-python main.py --config config/project.yaml
+# End-to-end demo (generates synthetic data on first use)
+python scripts/make_demo_data.py
+python main.py --config config/project_demo.yaml --save-plots
 
-# With plots
-python main.py --config config/project.yaml --save-plots
+# Real basin / own config
+python main.py --config config/project.yaml
 
 # Override iterations
 python main.py --config config/project.yaml --max-iterations 200 --save-plots
@@ -285,16 +302,20 @@ python -m pytest tests/test_metrics.py -v
 python -m pytest tests/test_loop.py -v
 ```
 
-Test coverage includes:
-- **test_metrics.py** (32 tests): NSE, KGE, IoU, F1, timing_error, composite_score, validate_metrics
-- **test_loop.py** (10 tests): LHS sampling, local search, Pareto front, convergence, parameter application
-- **test_adapter.py** (9 tests): SimulationResult defaults, parameter validation, parameter bounds
-- **test_satellite.py** (13 tests): MNDWI (including div-by-zero), SAR, depth thresholding, mask smoothing, validation
+Test coverage includes (88 tests total):
+- **test_metrics.py**: NSE, KGE, IoU, F1, timing_error, composite_score, validate_metrics
+- **test_loop.py**: LHS sampling, local search, Pareto front, convergence, parameter application, discharge/mask alignment, lesson recording, all-failures handling
+- **test_adapter.py**: SimulationResult defaults, parameter validation, parameter bounds
+- **test_adapter82.py**: `.par` keyword editing (replace/uncomment/append), resroot/solver/cuda handling, path resolution, headerless grid + nodata parsing, discharge header skipping
+- **test_satellite.py**: MNDWI (including div-by-zero), SAR, depth thresholding, mask smoothing, validation
+- **test_e2e_reference.py**: full calibration loop through scripts/reference_model.py (skipped if demo data absent)
+
+CI: `.github/workflows/tests.yml` runs the suite on Python 3.10–3.12 (ubuntu).
 
 ### Manual Test with Sample Data
 
-1. Use provided example files in `data/`
-2. Run: `python main.py --config config/project.yaml --save-plots`
+1. Generate demo data: `python scripts/make_demo_data.py`
+2. Run: `python main.py --config config/project_demo.yaml --save-plots`
 3. Check outputs in `data/outputs/lisflood82/`
 4. Review plots in `visualization/`
 
@@ -319,6 +340,21 @@ Test coverage includes:
 ---
 
 ## Version History
+
+**0.2.0** (2026-12-03)
+- Fix: Adapter writes real parser keywords (`infiltration`/`cfl`/`depththresh`; unknown keywords are silently ignored by pars.cpp)
+- Fix: `.par` path lines resolved relative to the template directory; EOL preserved
+- Fix: Model invoked with `cwd = output_dir`; relative executables and par paths absolutized
+- Fix: Temporal alignment of discharge (datetime ↔ seconds) and spatial alignment of inundation grids (affine remap / reproject / crop fallback)
+- Fix: Gauge loading with tz-aware timestamps (pandas 2.x `KeyError: -1`)
+- Fix: `_record_lessons()` KeyError on parameter diff; loop handles all-failure runs gracefully
+- Fix: Hydrograph plot mixed time bases; satellite grid origin off-by-column
+- Fix: Build script config paths, netcdf-less cmake config fallback, nvcc host-compiler auto-downgrade
+- Change: Removed generic `LISFLOODAdapter` (superseded) and stale `project.yaml.example`
+- Add: Synthetic demo dataset + `config/project_demo.yaml` (end-to-end demo without a compiled model)
+- Add: `scripts/reference_model.py` honoring the LISFLOOD file contract for demo/tests
+- Add: Tests to 88 across 6 files, incl. adapter I/O and E2E integration; CI workflow (py 3.10–3.12)
+- Docs: Honest status — integrated fork does not compile upstream; pipeline validated via reference model
 
 **0.1.1** (2026-03-30)
 - Fix: Calibration loop now correctly applies proposed parameters to model before simulation
